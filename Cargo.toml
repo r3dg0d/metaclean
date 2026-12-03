@@ -22,21 +22,23 @@ anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
 clap = { version = "4.5", features = ["derive", "env", "wrap_help"] }
 clap_complete = "4.5"
+ctrlc = { version = "3.4", features = ["termination"] }
 directories = "5"
 hex = "0.4"
 id3 = "1.14"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 infer = "0.16"
 kamadak-exif = "0.5"
-lopdf = "0.34"
+lopdf = "0.47"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+tempfile = "3"
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 walkdir = "2"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9.9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 assert_cmd = "2"

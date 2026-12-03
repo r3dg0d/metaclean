@@ -1,31 +1,39 @@
 use super::FileKind;
 use std::path::Path;
 
-pub fn detect_kind(path: &Path) -> FileKind {
-    if let Some(kind) = infer::get_from_path(path).ok().flatten() {
-        match kind.mime_type() {
-            "image/jpeg" => return FileKind::Jpeg,
-            "image/png" => return FileKind::Png,
-            "image/webp" => return FileKind::Webp,
-            "image/heic" | "image/heif" => return FileKind::Heic,
-            "video/mp4" => return FileKind::Mp4,
-            "video/quicktime" => return FileKind::Mov,
-            "audio/mpeg" => return FileKind::Mp3,
-            "audio/flac" => return FileKind::Flac,
-            "audio/wav" | "audio/x-wav" => return FileKind::Wav,
-            "application/pdf" => return FileKind::Pdf,
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => {
-                return FileKind::Docx
-            }
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => {
-                return FileKind::Xlsx
-            }
-            "application/vnd.openxmlformats-officedocument.presentationml.presentation" => {
-                return FileKind::Pptx
-            }
-            _ => {}
+/// Detect from content first (extension is only a fallback, so a renamed
+/// file is still handled by the right cleaner).
+pub fn detect_kind_bytes(data: &[u8], path: &Path) -> FileKind {
+    if let Some(kind) = infer::get(data) {
+        if let Some(k) = from_mime(kind.mime_type()) {
+            return k;
         }
     }
+    from_extension(path)
+}
+
+fn from_mime(m: &str) -> Option<FileKind> {
+    Some(match m {
+        "image/jpeg" => FileKind::Jpeg,
+        "image/png" => FileKind::Png,
+        "image/webp" => FileKind::Webp,
+        "image/heic" | "image/heif" => FileKind::Heic,
+        "video/mp4" => FileKind::Mp4,
+        "video/quicktime" => FileKind::Mov,
+        "audio/mpeg" => FileKind::Mp3,
+        "audio/x-flac" | "audio/flac" => FileKind::Flac,
+        "audio/x-wav" | "audio/wav" => FileKind::Wav,
+        "application/pdf" => FileKind::Pdf,
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => FileKind::Docx,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => FileKind::Xlsx,
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => {
+            FileKind::Pptx
+        }
+        _ => return None,
+    })
+}
+
+fn from_extension(path: &Path) -> FileKind {
     match path
         .extension()
         .and_then(|e| e.to_str())

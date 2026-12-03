@@ -1,4 +1,5 @@
-use crate::scrub::engine::verify_file;
+use crate::formats::Policy;
+use crate::scrub::engine::inspect;
 use crate::util::config::AppConfig;
 use crate::util::output::OutputOpts;
 use anyhow::Result;
@@ -7,45 +8,53 @@ use std::path::Path;
 
 #[derive(Serialize)]
 struct VerifyReport {
+    schema_version: u32,
     path: String,
-    remaining_fields: usize,
-    sensitive_remaining: Vec<String>,
+    kind: String,
+    tool: String,
     clean: bool,
-    notes: Vec<String>,
+    remaining: Vec<crate::formats::MetaField>,
+    kept: Vec<crate::formats::MetaField>,
 }
 
-pub fn run(out: &OutputOpts, cfg: &AppConfig, path: &Path) -> Result<()> {
-    let insp = verify_file(path, cfg.prefer_exiftool, cfg.prefer_mat2)?;
-    let sensitive: Vec<String> = insp
-        .fields
-        .iter()
-        .filter(|f| {
-            matches!(
-                f.category.as_str(),
-                "gps" | "author" | "timestamp" | "camera" | "thumbnail" | "xmp" | "id3"
-            )
-        })
-        .map(|f| format!("{} ({})", f.key, f.category))
-        .collect();
-    let report = VerifyReport {
-        path: path.display().to_string(),
-        remaining_fields: insp.fields.len(),
-        clean: sensitive.is_empty(),
-        sensitive_remaining: sensitive.clone(),
-        notes: insp.notes.clone(),
+/// Exit 0 if no removable metadata remains, 3 otherwise.
+pub fn run(out: &OutputOpts, cfg: &AppConfig, path: &Path) -> Result<i32> {
+    let (kind, tool, fields) = inspect(path, cfg.allow_external(), cfg.max_bytes())?;
+    let policy = Policy {
+        keep_color_profile: cfg.keep_color_profile,
+        keep_orientation: cfg.keep_orientation,
     };
-    out.emit_or_human(&report, || {
+    let (kept, remaining): (Vec<_>, Vec<_>) = fields.into_iter().partition(|f| policy.permits(f));
+    let rep = VerifyReport {
+        schema_version: 1,
+        path: path.display().to_string(),
+        kind: kind.as_str().into(),
+        tool,
+        clean: remaining.is_empty(),
+        remaining,
+        kept,
+    };
+    out.emit_or_human(&rep, || {
         let mut s = format!(
-            "verify: {} — {} field(s), clean={}\n",
-            report.path, report.remaining_fields, report.clean
+            "verify: {} [{}] — {}\n",
+            rep.path,
+            rep.kind,
+            if rep.clean {
+                "no removable metadata found"
+            } else {
+                "removable metadata present"
+            }
         );
-        for x in &report.sensitive_remaining {
-            s.push_str(&format!("  remaining sensitive: {x}\n"));
+        for f in &rep.remaining {
+            s.push_str(&format!(
+                "  remaining: [{}] {} = {}\n",
+                f.category, f.key, f.value
+            ));
         }
-        for n in &report.notes {
-            s.push_str(&format!("  note: {n}\n"));
+        for f in &rep.kept {
+            s.push_str(&format!("  kept/content: [{}] {}\n", f.category, f.key));
         }
         s
     })?;
-    Ok(())
+    Ok(if rep.clean { 0 } else { 3 })
 }
