@@ -58,7 +58,10 @@ fn read_all(data: &[u8]) -> Result<Vec<Entry>> {
     let mut out = Vec::with_capacity(zip.len());
     for i in 0..zip.len() {
         let f = zip.by_index(i)?;
-        let name = f.name().to_string();
+        let name = f
+            .name()
+            .context("package entry has an invalid name")?
+            .to_string();
         if !safe_name(&name) {
             bail!("package entry has an unsafe name: {name:?}");
         }
@@ -274,7 +277,7 @@ mod tests {
                 w.start_file(*n, o).unwrap();
                 w.write_all(d).unwrap();
             }
-            w.set_comment("archive comment");
+            w.set_comment("archive comment").unwrap();
             w.finish().unwrap();
         }
         buf.into_inner()

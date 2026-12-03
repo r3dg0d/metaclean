@@ -281,6 +281,23 @@ mod tests {
         assert!(text.contains("Visible text") || out.windows(12).any(|w| w == b"Visible text"));
     }
 
+    /// RUSTSEC-2026-0187: deeply nested objects overflowed the stack in
+    /// lopdf < 0.42. A hostile PDF must now be an error, not a crash.
+    #[test]
+    fn deeply_nested_objects_do_not_crash() {
+        let depth = 200_000;
+        let mut body = String::from("%PDF-1.4\n1 0 obj\n");
+        body.push_str(&"[".repeat(depth));
+        body.push_str(&"]".repeat(depth));
+        body.push_str("\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n");
+        let r = std::thread::Builder::new()
+            .stack_size(2 << 20)
+            .spawn(move || scan(body.as_bytes()).is_err())
+            .unwrap()
+            .join();
+        assert!(r.is_ok(), "parser must not overflow the stack");
+    }
+
     #[test]
     fn garbage_is_an_error() {
         assert!(scan(b"%PDF-1.4\nnot really").is_err());
