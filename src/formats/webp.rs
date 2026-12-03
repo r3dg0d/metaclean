@@ -4,7 +4,7 @@
 //! animation, and ICCP when `policy.keep_color_profile`. The VP8X feature
 //! flags and RIFF size are rewritten to match.
 
-use super::{MetaField, Policy};
+use super::{MetaField, Policy, Thumbnail};
 use anyhow::{bail, Result};
 
 const FLAG_ICC: u8 = 0x20;
@@ -81,6 +81,19 @@ pub fn scan(data: &[u8]) -> Result<Vec<MetaField>> {
     Ok(out)
 }
 
+/// EXIF thumbnails inside the EXIF chunk.
+pub fn thumbnails(data: &[u8]) -> Result<Vec<Thumbnail>> {
+    let (chunks, _) = parse(data)?;
+    Ok(chunks
+        .iter()
+        .filter(|c| &c.fourcc == b"EXIF")
+        .filter_map(|c| {
+            let tiff = c.data.strip_prefix(b"Exif\0\0").unwrap_or(c.data);
+            super::thumbs::exif_ifd1(tiff, "EXIF chunk IFD1 thumbnail")
+        })
+        .collect())
+}
+
 pub fn strip(data: &[u8], policy: &Policy) -> Result<(Vec<u8>, Vec<String>)> {
     let (chunks, trailing) = parse(data)?;
     let mut body = Vec::with_capacity(data.len());
@@ -127,7 +140,7 @@ pub fn strip(data: &[u8], policy: &Policy) -> Result<(Vec<u8>, Vec<String>)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn chunk(f: &[u8; 4], d: &[u8]) -> Vec<u8> {
@@ -142,7 +155,7 @@ mod tests {
 
     /// Lossless WebP from the `image` crate wrapped in an extended (VP8X)
     /// container carrying ICC, EXIF and XMP.
-    fn sample() -> Vec<u8> {
+    pub(crate) fn sample() -> Vec<u8> {
         let img = image::RgbaImage::from_fn(4, 4, |x, y| {
             image::Rgba([x as u8 * 50, y as u8 * 50, 3, 255])
         });

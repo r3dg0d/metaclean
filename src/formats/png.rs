@@ -5,7 +5,7 @@
 //! colour chunks (iCCP, sRGB, gAMA, cHRM, cICP, mDCV, cLLI) when
 //! `policy.keep_color_profile`.
 
-use super::{MetaField, Policy};
+use super::{MetaField, Policy, Thumbnail};
 use anyhow::{bail, Result};
 
 const SIG: &[u8] = b"\x89PNG\r\n\x1a\n";
@@ -123,6 +123,15 @@ pub fn scan(data: &[u8]) -> Result<Vec<MetaField>> {
         }
     }
     Ok(out)
+}
+
+/// EXIF thumbnails inside an eXIf chunk.
+pub fn thumbnails(data: &[u8]) -> Result<Vec<Thumbnail>> {
+    Ok(chunks(data)?
+        .iter()
+        .filter(|c| &c.kind == b"eXIf")
+        .filter_map(|c| super::thumbs::exif_ifd1(c.data, "eXIf chunk EXIF IFD1 thumbnail"))
+        .collect())
 }
 
 pub fn strip(data: &[u8], policy: &Policy) -> Result<(Vec<u8>, Vec<String>)> {

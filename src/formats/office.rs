@@ -11,7 +11,7 @@
 //!
 //! Safety limits guard against ZIP bombs and hostile names.
 
-use super::{MetaField, Policy};
+use super::{MetaField, Policy, Thumbnail};
 use anyhow::{bail, Context, Result};
 use std::collections::HashSet;
 use std::io::{Cursor, Read, Write};
@@ -97,6 +97,22 @@ fn read_all(data: &[u8]) -> Result<Vec<Entry>> {
     Ok(out)
 }
 
+/// Entries that carry document content (everything except package
+/// metadata, the thumbnail and the relationship/content-type indexes that
+/// may lose a thumbnail reference), as (name, bytes).
+pub fn content_entries(data: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
+    Ok(read_all(data)?
+        .into_iter()
+        .filter(|e| {
+            !matches!(e.name.as_str(), CORE | APP | CUSTOM)
+                && !is_thumbnail(&e.name)
+                && !e.name.ends_with(".rels")
+                && e.name != "[Content_Types].xml"
+        })
+        .map(|e| (e.name, e.data))
+        .collect())
+}
+
 fn is_thumbnail(name: &str) -> bool {
     name.to_ascii_lowercase().starts_with("docprops/thumbnail")
 }
@@ -178,6 +194,26 @@ pub fn scan(data: &[u8]) -> Result<Vec<MetaField>> {
     Ok(out)
 }
 
+/// The package thumbnail (`docProps/thumbnail.*`).
+pub fn thumbnails(data: &[u8]) -> Result<Vec<Thumbnail>> {
+    Ok(read_all(data)?
+        .iter()
+        .filter(|e| is_thumbnail(&e.name))
+        .map(|e| {
+            let (f, w, h) = super::thumbs::image_dims(&e.data);
+            let ext = e.name.rsplit('.').next().map(|x| x.to_ascii_lowercase());
+            Thumbnail {
+                location: e.name.clone(),
+                format: f.or(ext),
+                bytes: e.data.len() as u64,
+                width: w,
+                height: h,
+                removed_by_scrub: true,
+            }
+        })
+        .collect())
+}
+
 /// Drop `<Relationship …>` / `<Override …>` elements pointing at removed parts.
 fn drop_refs(xml: &str, removed: &[String]) -> (String, usize) {
     let mut out = String::with_capacity(xml.len());
@@ -256,7 +292,7 @@ pub fn strip(data: &[u8], _policy: &Policy) -> Result<(Vec<u8>, Vec<String>)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     pub(crate) fn sample() -> Vec<u8> {

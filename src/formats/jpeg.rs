@@ -8,7 +8,7 @@
 //! the ICC profile when `policy.keep_color_profile`, and the EXIF orientation
 //! (as a minimal one-tag EXIF block) when `policy.keep_orientation`.
 
-use super::{MetaField, Policy};
+use super::{MetaField, Policy, Thumbnail};
 use anyhow::{bail, Result};
 
 const SOI: u8 = 0xD8;
@@ -268,6 +268,113 @@ pub fn scan(data: &[u8]) -> Result<Vec<MetaField>> {
             format!("{} bytes after end of image", data.len() - eoi_end),
             "embedded",
         ));
+    }
+    Ok(out)
+}
+
+/// Photoshop image resources (APP13) thumbnail blocks 0x0409 / 0x040C.
+fn photoshop_thumbs(payload: &[u8], out: &mut Vec<Thumbnail>) {
+    let Some(mut p) = payload.strip_prefix(b"Photoshop 3.0\0") else {
+        return;
+    };
+    while p.len() >= 12 && p.starts_with(b"8BIM") {
+        let id = u16::from_be_bytes([p[4], p[5]]);
+        let name_len = p[6] as usize;
+        let mut i = 6 + 1 + name_len;
+        i += i & 1; // pad to even
+        let Some(sz) = p.get(i..i + 4) else { return };
+        let size = u32::from_be_bytes(sz.try_into().unwrap()) as usize;
+        i += 4;
+        let Some(d) = p.get(i..i.saturating_add(size)) else {
+            return;
+        };
+        if (id == 0x0409 || id == 0x040C) && d.len() >= 28 {
+            let w = u32::from_be_bytes(d[4..8].try_into().unwrap());
+            let h = u32::from_be_bytes(d[8..12].try_into().unwrap());
+            out.push(Thumbnail {
+                location: format!("Photoshop APP13 resource 0x{id:04X}"),
+                format: Some("jpeg".into()),
+                bytes: (d.len() - 28) as u64,
+                width: Some(w),
+                height: Some(h),
+                removed_by_scrub: true,
+            });
+        }
+        i += size + (size & 1);
+        if i > p.len() {
+            return;
+        }
+        p = &p[i..];
+    }
+}
+
+/// Embedded thumbnails/previews: JFIF/JFXX, EXIF IFD1, Photoshop, MPF.
+pub fn thumbnails(data: &[u8]) -> Result<Vec<Thumbnail>> {
+    let mut out = Vec::new();
+    let mut mpf = false;
+    let eoi_end = walk(data, |w| {
+        if let Walk::Seg(s) = w {
+            let p = s.payload;
+            match s.marker {
+                APP0 if jfif_has_thumbnail(p) => {
+                    let (w, h) = (p[12] as u32, p[13] as u32);
+                    out.push(Thumbnail {
+                        location: "JFIF APP0 thumbnail".into(),
+                        format: Some("rgb".into()),
+                        bytes: (3 * w * h) as u64,
+                        width: Some(w),
+                        height: Some(h),
+                        removed_by_scrub: true,
+                    });
+                }
+                APP0 if p.starts_with(b"JFXX\0") && p.len() > 5 => {
+                    let body = &p[6..];
+                    let t = match p[5] {
+                        0x10 => {
+                            let (f, w, h) = super::thumbs::image_dims(body);
+                            (f.or(Some("jpeg".into())), w, h)
+                        }
+                        0x11 => (Some("palette".into()), body.first().map(|v| *v as u32), body.get(1).map(|v| *v as u32)),
+                        _ => (Some("rgb".into()), body.first().map(|v| *v as u32), body.get(1).map(|v| *v as u32)),
+                    };
+                    out.push(Thumbnail {
+                        location: "JFXX APP0 thumbnail".into(),
+                        format: t.0,
+                        bytes: body.len() as u64,
+                        width: t.1,
+                        height: t.2,
+                        removed_by_scrub: true,
+                    });
+                }
+                APP1 if p.starts_with(EXIF_ID) => {
+                    if let Some(t) = super::thumbs::exif_ifd1(&p[EXIF_ID.len()..], "EXIF IFD1 thumbnail") {
+                        out.push(t);
+                    }
+                }
+                APP2 if p.starts_with(b"MPF\0") => mpf = true,
+                APP13 => photoshop_thumbs(p, &mut out),
+                _ => {}
+            }
+        }
+        Ok(())
+    })?;
+    if eoi_end < data.len() {
+        let rest = &data[eoi_end..];
+        let (f, w, h) = super::thumbs::image_dims(rest);
+        if mpf || f.is_some() {
+            out.push(Thumbnail {
+                location: if mpf {
+                    "MPF secondary image(s) after end of primary image".into()
+                } else {
+                    "image data after end of primary image".into()
+                },
+                format: f,
+                bytes: rest.len() as u64,
+                width: w,
+                height: h,
+                removed_by_scrub: true,
+            });
+        }
     }
     Ok(out)
 }

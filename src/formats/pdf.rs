@@ -2,7 +2,9 @@
 //!
 //! Removes the document Info dictionary, every XMP metadata stream
 //! (`/Type /Metadata`) and the references to them, application private data
-//! (`/PieceInfo`, `/LastModified`), and the trailer `/ID`. Objects that become
+//! (`/PieceInfo`, `/LastModified`), page thumbnails (`/Thumb`: pre-rendered
+//! previews that viewers regenerate, and which can show content from before an
+//! edit), and the trailer `/ID`. Objects that become
 //! unreferenced are pruned so the data is really gone from the file (lopdf
 //! would otherwise write orphaned objects back out), and the file is
 //! rewritten from scratch, which drops incremental-update history.
@@ -11,7 +13,7 @@
 //! embedded files, JavaScript, and text in page content streams. They are
 //! reported by `scan` so users can decide.
 
-use super::{MetaField, Policy};
+use super::{MetaField, Policy, Thumbnail};
 use anyhow::{bail, Context, Result};
 use lopdf::{Document, Object, ObjectId};
 
@@ -93,6 +95,7 @@ pub fn scan(data: &[u8]) -> Result<Vec<MetaField>> {
         ));
     }
     let mut annots = 0usize;
+    let mut thumbs = 0usize;
     for o in doc.objects.values() {
         if is_metadata_stream(o) {
             let len = if let Object::Stream(s) = o {
@@ -125,6 +128,9 @@ pub fn scan(data: &[u8]) -> Result<Vec<MetaField>> {
         if dict.get(b"Annots").is_ok() {
             annots += 1;
         }
+        if dict.get(b"Thumb").is_ok() {
+            thumbs += 1;
+        }
         match dict.get(b"Type").and_then(Object::as_name) {
             Ok(b"EmbeddedFile") => out.push(f(
                 "EmbeddedFile",
@@ -142,6 +148,13 @@ pub fn scan(data: &[u8]) -> Result<Vec<MetaField>> {
             ));
         }
     }
+    if thumbs > 0 {
+        out.push(f(
+            "Thumb",
+            format!("{thumbs} page thumbnail image(s)"),
+            "thumbnail",
+        ));
+    }
     if annots > 0 {
         out.push(f(
             "Annotations",
@@ -150,6 +163,53 @@ pub fn scan(data: &[u8]) -> Result<Vec<MetaField>> {
         ));
     }
     Ok(out)
+}
+
+/// Page thumbnails (`/Thumb` image streams on page objects).
+pub fn thumbnails(data: &[u8]) -> Result<Vec<Thumbnail>> {
+    let doc = load(data)?;
+    let mut out = Vec::new();
+    for (n, page_id) in doc.get_pages() {
+        let Ok(page) = doc.get_dictionary(page_id) else {
+            continue;
+        };
+        let Ok(t) = page.get(b"Thumb") else { continue };
+        let stream = match t {
+            Object::Reference(id) => doc.get_object(*id).ok().and_then(|o| o.as_stream().ok()),
+            Object::Stream(s) => Some(s),
+            _ => None,
+        };
+        let num = |k: &[u8]| {
+            stream
+                .and_then(|s| s.dict.get(k).ok())
+                .and_then(|v| v.as_i64().ok())
+                .and_then(|v| u32::try_from(v).ok())
+        };
+        out.push(Thumbnail {
+            location: format!("page {n} /Thumb"),
+            format: Some("pdf-image".into()),
+            bytes: stream.map(|s| s.content.len() as u64).unwrap_or(0),
+            width: num(b"Width"),
+            height: num(b"Height"),
+            removed_by_scrub: true,
+        });
+    }
+    Ok(out)
+}
+
+/// Content stream bytes of every page, in page order.
+pub fn page_contents(data: &[u8]) -> Result<Vec<Vec<u8>>> {
+    let doc = load(data)?;
+    Ok(doc
+        .get_pages()
+        .values()
+        .map(|id| doc.get_page_content(*id))
+        .collect())
+}
+
+/// Number of pages, for display.
+pub fn page_count(data: &[u8]) -> Option<usize> {
+    load(data).ok().map(|d| d.get_pages().len())
 }
 
 pub fn strip(data: &[u8], _policy: &Policy) -> Result<(Vec<u8>, Vec<String>)> {
@@ -181,6 +241,7 @@ pub fn strip(data: &[u8], _policy: &Policy) -> Result<(Vec<u8>, Vec<String>)> {
     }
 
     let mut private = 0usize;
+    let mut thumbs = 0usize;
     for o in doc.objects.values_mut() {
         let dict = match o {
             Object::Dictionary(d) => d,
@@ -201,6 +262,12 @@ pub fn strip(data: &[u8], _policy: &Policy) -> Result<(Vec<u8>, Vec<String>)> {
         if dict.remove(b"LastModified").is_some() {
             private += 1;
         }
+        if dict.remove(b"Thumb").is_some() {
+            thumbs += 1;
+        }
+    }
+    if thumbs > 0 {
+        actions.push(format!("removed {thumbs} page thumbnail(s)"));
     }
     if private > 0 {
         actions.push(format!("removed {private} PieceInfo/LastModified entries"));
@@ -216,7 +283,7 @@ pub fn strip(data: &[u8], _policy: &Policy) -> Result<(Vec<u8>, Vec<String>)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use lopdf::{dictionary, Stream};
 
@@ -227,9 +294,14 @@ mod tests {
             dictionary! {},
             b"BT /F1 12 Tf 72 712 Td (Visible text) Tj ET".to_vec(),
         ));
+        let thumb = doc.add_object(Stream::new(
+            dictionary! { "Width" => 2, "Height" => 3, "BitsPerComponent" => 8, "ColorSpace" => "DeviceRGB" },
+            b"OLDPREVIEWPIXELS-OLDPREVIEW".to_vec(),
+        ));
         let page = doc.add_object(dictionary! {
             "Type" => "Page", "Parent" => pages_id, "Contents" => content,
             "PieceInfo" => dictionary! { "App" => "private" },
+            "Thumb" => thumb,
         });
         doc.objects.insert(
             pages_id,
@@ -267,6 +339,10 @@ mod tests {
         assert!(before.iter().any(|f| f.key == "Author"));
         assert!(before.iter().any(|f| f.key == "XMP"));
         assert!(before.iter().any(|f| f.key == "PieceInfo"));
+        assert!(before.iter().any(|f| f.key == "Thumb"));
+        let t = thumbnails(&src).unwrap();
+        assert_eq!(t.len(), 1);
+        assert_eq!((t[0].width, t[0].height), (Some(2), Some(3)));
         let (out, actions) = strip(&src, &Policy::default()).unwrap();
         assert!(scan(&out).unwrap().is_empty(), "{:?}", scan(&out).unwrap());
         assert!(actions.iter().any(|a| a.contains("Info")));
@@ -274,6 +350,8 @@ mod tests {
         let hay = String::from_utf8_lossy(&out);
         assert!(!hay.contains("Alice Author"));
         assert!(!hay.contains("SecretWriter"));
+        assert!(!hay.contains("OLDPREVIEW"), "page thumbnail must be gone");
+        assert!(thumbnails(&out).unwrap().is_empty());
         // Visible content is untouched.
         let doc = Document::load_mem(&out).unwrap();
         assert_eq!(doc.get_pages().len(), 1);
