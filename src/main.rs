@@ -1,5 +1,6 @@
 mod commands;
 mod formats;
+mod policy;
 mod scrub;
 mod util;
 
