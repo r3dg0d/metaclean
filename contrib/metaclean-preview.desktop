@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=metaclean: inspect metadata
+Comment=Show the metadata and embedded thumbnails in the selected files (read-only)
+Exec=metaclean-preview %F
+Terminal=false
+NoDisplay=true
+MimeType=image/jpeg;image/png;image/webp;image/gif;audio/mpeg;application/pdf;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;application/vnd.openxmlformats-officedocument.presentationml.presentation;
+Categories=Utility;

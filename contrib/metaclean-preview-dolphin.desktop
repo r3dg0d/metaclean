@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Service
+MimeType=image/jpeg;image/png;image/webp;image/gif;audio/mpeg;application/pdf;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;application/vnd.openxmlformats-officedocument.presentationml.presentation;
+Actions=metacleanPreview
+X-KDE-ServiceTypes=KonqPopupMenu/Plugin
+
+[Desktop Action metacleanPreview]
+Name=metaclean: inspect metadata…
+Icon=document-properties
+Exec=metaclean-preview %F
