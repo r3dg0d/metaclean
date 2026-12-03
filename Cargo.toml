@@ -11,7 +11,7 @@ documentation = "https://docs.rs/metaclean"
 readme = "README.md"
 keywords = ["metadata", "exif", "privacy", "scrub", "cli"]
 categories = ["command-line-utilities", "multimedia"]
-rust-version = "1.75"
+rust-version = "1.89"
 
 [[bin]]
 name = "metaclean"
