@@ -300,7 +300,10 @@ pub(crate) mod tests {
         let mut out = base[..head_len].to_vec();
         out.extend(ext(COMMENT, &[b"made by alice on laptop-01"]));
         // XMP with a (shortened) magic trailer: raw bytes as sub-blocks.
-        out.extend(ext(APPLICATION, &[b"XMP DataXMP", b"<x:xmpmeta>bob</x:xmpmeta>"]));
+        out.extend(ext(
+            APPLICATION,
+            &[b"XMP DataXMP", b"<x:xmpmeta>bob</x:xmpmeta>"],
+        ));
         out.extend(ext(APPLICATION, &[b"ICCRGBG1012", b"icc-profile-bytes"]));
         out.extend(ext(APPLICATION, &[b"MGK8BIM0000", b"8BIM-iptc"]));
         out.extend(ext(APPLICATION, &[b"VENDORX1.00", b"tracking-id-123"]));
@@ -322,7 +325,14 @@ pub(crate) mod tests {
     fn strips_metadata_keeps_frames_and_loop() {
         let src = sample();
         let before = scan(&src).unwrap();
-        for c in ["comment", "xmp", "color_profile", "author", "meta", "embedded"] {
+        for c in [
+            "comment",
+            "xmp",
+            "color_profile",
+            "author",
+            "meta",
+            "embedded",
+        ] {
             assert!(
                 before.iter().any(|f| f.category == c),
                 "missing {c}: {before:?}"

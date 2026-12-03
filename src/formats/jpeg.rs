@@ -334,8 +334,16 @@ pub fn thumbnails(data: &[u8]) -> Result<Vec<Thumbnail>> {
                             let (f, w, h) = super::thumbs::image_dims(body);
                             (f.or(Some("jpeg".into())), w, h)
                         }
-                        0x11 => (Some("palette".into()), body.first().map(|v| *v as u32), body.get(1).map(|v| *v as u32)),
-                        _ => (Some("rgb".into()), body.first().map(|v| *v as u32), body.get(1).map(|v| *v as u32)),
+                        0x11 => (
+                            Some("palette".into()),
+                            body.first().map(|v| *v as u32),
+                            body.get(1).map(|v| *v as u32),
+                        ),
+                        _ => (
+                            Some("rgb".into()),
+                            body.first().map(|v| *v as u32),
+                            body.get(1).map(|v| *v as u32),
+                        ),
                     };
                     out.push(Thumbnail {
                         location: "JFXX APP0 thumbnail".into(),
@@ -347,7 +355,9 @@ pub fn thumbnails(data: &[u8]) -> Result<Vec<Thumbnail>> {
                     });
                 }
                 APP1 if p.starts_with(EXIF_ID) => {
-                    if let Some(t) = super::thumbs::exif_ifd1(&p[EXIF_ID.len()..], "EXIF IFD1 thumbnail") {
+                    if let Some(t) =
+                        super::thumbs::exif_ifd1(&p[EXIF_ID.len()..], "EXIF IFD1 thumbnail")
+                    {
                         out.push(t);
                     }
                 }
@@ -560,6 +570,69 @@ pub(crate) mod tests {
     fn orientation_one_is_not_rewritten() {
         let (out, _) = strip(&sample_with_metadata(1), &Policy::default()).unwrap();
         assert!(!scan(&out).unwrap().iter().any(|f| f.key == "Orientation"));
+    }
+
+    /// EXIF with an empty IFD0 and an IFD1 pointing at a real 4x2 JPEG.
+    pub(crate) fn exif_with_thumbnail() -> Vec<u8> {
+        let img = image::RgbImage::from_pixel(4, 2, image::Rgb([9, 9, 9]));
+        let mut thumb = Vec::new();
+        img.write_to(
+            &mut std::io::Cursor::new(&mut thumb),
+            image::ImageFormat::Jpeg,
+        )
+        .unwrap();
+        let mut t = b"MM\x00\x2a\x00\x00\x00\x08".to_vec();
+        t.extend_from_slice(&0u16.to_be_bytes()); // IFD0: no entries
+        t.extend_from_slice(&14u32.to_be_bytes()); // next IFD at 14
+        t.extend_from_slice(&2u16.to_be_bytes()); // IFD1: 2 entries
+        let data_off = 14 + 2 + 2 * 12 + 4;
+        for (tag, v) in [(0x0201u16, data_off as u32), (0x0202, thumb.len() as u32)] {
+            t.extend_from_slice(&tag.to_be_bytes());
+            t.extend_from_slice(&4u16.to_be_bytes()); // LONG
+            t.extend_from_slice(&1u32.to_be_bytes());
+            t.extend_from_slice(&v.to_be_bytes());
+        }
+        t.extend_from_slice(&0u32.to_be_bytes());
+        t.extend_from_slice(&thumb);
+        t
+    }
+
+    #[test]
+    fn reports_exif_jfif_and_photoshop_thumbnails_and_strips_them() {
+        let base = sample_with_metadata(1);
+        let mut exif = EXIF_ID.to_vec();
+        exif.extend(exif_with_thumbnail());
+        let mut ps = b"Photoshop 3.0\0".to_vec();
+        let mut res = vec![0u8; 28];
+        res[4..8].copy_from_slice(&160u32.to_be_bytes());
+        res[8..12].copy_from_slice(&120u32.to_be_bytes());
+        res.extend_from_slice(b"jpegdata");
+        ps.extend_from_slice(b"8BIM");
+        ps.extend_from_slice(&0x040Cu16.to_be_bytes());
+        ps.extend_from_slice(&[0, 0]); // empty name, padded
+        ps.extend_from_slice(&(res.len() as u32).to_be_bytes());
+        ps.extend_from_slice(&res);
+        let mut jfif = b"JFIF\0\x01\x01\x00\x00\x01\x00\x01".to_vec();
+        jfif.extend_from_slice(&[1, 1]);
+        jfif.extend_from_slice(&[1, 2, 3]);
+        let mut src = base[..2].to_vec();
+        src.extend(seg(APP0, &jfif));
+        src.extend(seg(APP1, &exif));
+        src.extend(seg(APP13, &ps));
+        src.extend_from_slice(&base[2..]);
+
+        let t = thumbnails(&src).unwrap();
+        let exif_t = t.iter().find(|t| t.location.contains("IFD1")).unwrap();
+        assert_eq!((exif_t.width, exif_t.height), (Some(4), Some(2)));
+        assert_eq!(exif_t.format.as_deref(), Some("jpeg"));
+        let ps_t = t.iter().find(|t| t.location.contains("Photoshop")).unwrap();
+        assert_eq!(
+            (ps_t.width, ps_t.height, ps_t.bytes),
+            (Some(160), Some(120), 8)
+        );
+        assert!(t.iter().any(|t| t.location.contains("JFIF")));
+        let (out, _) = strip(&src, &Policy::default()).unwrap();
+        assert!(thumbnails(&out).unwrap().is_empty());
     }
 
     #[test]

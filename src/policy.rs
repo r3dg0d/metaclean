@@ -45,15 +45,6 @@ pub struct PolicyDef {
     pub keep_orientation: bool,
 }
 
-impl PolicyDef {
-    pub fn policy(&self) -> Policy {
-        Policy {
-            keep_color_profile: self.keep_color_profile,
-            keep_orientation: self.keep_orientation,
-        }
-    }
-}
-
 const BUILTIN: &[(&str, &str, bool, bool)] = &[
     (
         "share-online",
@@ -160,8 +151,7 @@ pub fn select(
     };
     if s.keep_color_profile && !cfg.keep_color_profile {
         s.keep_color_profile = false;
-        s.overrides
-            .push("config keep_color_profile = false".into());
+        s.overrides.push("config keep_color_profile = false".into());
     }
     if s.keep_orientation && !cfg.keep_orientation {
         s.keep_orientation = false;
@@ -189,7 +179,10 @@ mod tests {
         let s = select(&cfg, None, false, false).unwrap();
         assert_eq!(s.name, "share-online");
         assert_eq!(s.policy(), Policy::default());
-        assert_eq!(select(&cfg, Some("strict"), false, false).unwrap().policy(), Policy::strict());
+        assert_eq!(
+            select(&cfg, Some("strict"), false, false).unwrap().policy(),
+            Policy::strict()
+        );
         let k = select(&cfg, Some("keep-color"), false, false).unwrap();
         assert!(k.keep_color_profile && !k.keep_orientation);
         let o = select(&cfg, None, true, false).unwrap();
@@ -200,8 +193,10 @@ mod tests {
 
     #[test]
     fn config_policies_and_legacy_keys_only_make_it_stricter() {
-        let mut cfg = AppConfig::default();
-        cfg.keep_orientation = false;
+        let mut cfg = AppConfig {
+            keep_orientation: false,
+            ..Default::default()
+        };
         cfg.policies.insert(
             "photos".into(),
             PolicyConfig {

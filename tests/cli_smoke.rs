@@ -153,8 +153,13 @@ fn verify_exit_codes_and_in_place_backup() {
     cmd(d.path()).arg("verify").arg(&p).assert().success();
     let backups: Vec<_> = std::fs::read_dir(d.path().join("data/metaclean/backups"))
         .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
-    assert_eq!(backups.len(), 1);
+    assert_eq!(backups.iter().filter(|n| n.ends_with(".bak")).count(), 1);
+    assert_eq!(
+        backups.iter().filter(|n| n.ends_with(".bak.json")).count(),
+        1
+    );
 }
 
 #[test]

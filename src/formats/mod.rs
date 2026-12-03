@@ -74,6 +74,7 @@ impl Default for Policy {
 
 impl Policy {
     /// Keep nothing removable.
+    #[cfg(test)]
     pub const fn strict() -> Self {
         Self {
             keep_color_profile: false,

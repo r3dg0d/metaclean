@@ -251,6 +251,30 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn reports_attached_pictures() {
+        let img = image::RgbImage::from_pixel(3, 5, image::Rgb([1, 2, 3]));
+        let mut png = Vec::new();
+        img.write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let mut tag = id3::Tag::new();
+        tag.add_frame(id3::frame::Picture {
+            mime_type: "image/png".into(),
+            picture_type: id3::frame::PictureType::CoverFront,
+            description: String::new(),
+            data: png.clone(),
+        });
+        let mut d = Vec::new();
+        tag.write_to(&mut d, id3::Version::Id3v24).unwrap();
+        d.extend_from_slice(&[0xAB; 600]);
+        let t = thumbnails(&d).unwrap();
+        assert_eq!(t.len(), 1);
+        assert_eq!((t[0].width, t[0].height), (Some(3), Some(5)));
+        assert_eq!(t[0].bytes, png.len() as u64);
+        let (out, _) = strip(&d, &Policy::default()).unwrap();
+        assert!(thumbnails(&out).unwrap().is_empty());
+    }
+
+    #[test]
     fn malformed_sizes_are_errors() {
         let mut bad = b"ID3\x04\x00\x00\x7f\x7f\x7f\x7f".to_vec();
         bad.extend_from_slice(&[0; 20]);

@@ -348,6 +348,15 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn reports_package_thumbnail() {
+        let t = thumbnails(&sample()).unwrap();
+        assert_eq!(t.len(), 1);
+        assert_eq!(t[0].location, "docProps/thumbnail.jpeg");
+        let (out, _) = strip(&sample(), &Policy::default()).unwrap();
+        assert!(thumbnails(&out).unwrap().is_empty());
+    }
+
+    #[test]
     fn rejects_traversal_and_bombs() {
         for bad in ["../evil.xml", "/abs.xml", "a\\b.xml", "a/./b"] {
             let mut buf = Cursor::new(Vec::new());

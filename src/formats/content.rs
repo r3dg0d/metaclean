@@ -47,7 +47,10 @@ fn not_checked(method: &'static str, why: impl Into<String>) -> ContentCheck {
     }
 }
 
-fn gif_frames(d: &[u8]) -> anyhow::Result<Vec<(Vec<u8>, (u32, u32), u32, u32)>> {
+/// (RGBA pixels, delay as ms fraction, left, top) per frame.
+type GifFrame = (Vec<u8>, (u32, u32), u32, u32);
+
+fn gif_frames(d: &[u8]) -> anyhow::Result<Vec<GifFrame>> {
     use image::AnimationDecoder;
     let dec = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(d))?;
     let mut v = Vec::new();
@@ -156,9 +159,7 @@ pub fn mime(kind: FileKind) -> Option<&'static str> {
         FileKind::Flac => "audio/flac",
         FileKind::Wav => "audio/wav",
         FileKind::Pdf => "application/pdf",
-        FileKind::Docx => {
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        }
+        FileKind::Docx => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         FileKind::Xlsx => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         FileKind::Pptx => {
             "application/vnd.openxmlformats-officedocument.presentationml.presentation"
@@ -196,7 +197,10 @@ mod tests {
     fn every_builtin_strip_keeps_content_identical() {
         let samples: Vec<(FileKind, Vec<u8>)> = vec![
             (FileKind::Jpeg, jpeg::tests::sample_with_metadata(6)),
-            (FileKind::Png, crate::formats::png::tests::sample_with_metadata()),
+            (
+                FileKind::Png,
+                crate::formats::png::tests::sample_with_metadata(),
+            ),
             (FileKind::Webp, crate::formats::webp::tests::sample()),
             (FileKind::Gif, crate::formats::gif::tests::sample()),
             (FileKind::Mp3, crate::formats::mp3::tests::sample()),
@@ -218,14 +222,23 @@ mod tests {
         other
             .write_to(&mut std::io::Cursor::new(&mut b), image::ImageFormat::Jpeg)
             .unwrap();
-        assert_eq!(compare(FileKind::Jpeg, &a, &b).result, ContentResult::Differs);
+        assert_eq!(
+            compare(FileKind::Jpeg, &a, &b).result,
+            ContentResult::Differs
+        );
         assert_eq!(
             compare(FileKind::Unknown, &a, &b).result,
             ContentResult::NotChecked
         );
         let m = media_info(FileKind::Jpeg, &a);
         assert_eq!((m.width, m.height), (Some(8), Some(8)));
-        assert_eq!(media_info(FileKind::Gif, &crate::formats::gif::tests::sample()).frames, Some(2));
-        assert_eq!(media_info(FileKind::Pdf, &crate::formats::pdf::tests::sample()).pages, Some(1));
+        assert_eq!(
+            media_info(FileKind::Gif, &crate::formats::gif::tests::sample()).frames,
+            Some(2)
+        );
+        assert_eq!(
+            media_info(FileKind::Pdf, &crate::formats::pdf::tests::sample()).pages,
+            Some(1)
+        );
     }
 }

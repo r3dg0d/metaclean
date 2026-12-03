@@ -244,7 +244,8 @@ mod tests {
 
     #[test]
     fn legacy_file_still_loads() {
-        let c = load_str("prefer_mat2 = false\nkeep_orientation = false\nunknown_key = 1\n").unwrap();
+        let c =
+            load_str("prefer_mat2 = false\nkeep_orientation = false\nunknown_key = 1\n").unwrap();
         assert!(!c.prefer_mat2 && !c.keep_orientation);
         assert_eq!(c.policy, "share-online");
     }
