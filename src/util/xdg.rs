@@ -1,6 +1,5 @@
 use anyhow::{Context, Result};
 use directories::ProjectDirs;
-use std::fs;
 use std::path::PathBuf;
 
 #[allow(dead_code)]
@@ -17,7 +16,8 @@ impl XdgPaths {
         let dirs = ProjectDirs::from("dev", "r3dg0d", "metaclean")
             .context("unable to resolve XDG directories")?;
         let cache_dir = dirs.cache_dir().to_path_buf();
-        let backup_dir = cache_dir.join("backups");
+        // Backups hold users' original files: data, not cache.
+        let backup_dir = dirs.data_dir().join("backups");
         Ok(Self {
             config_dir: dirs.config_dir().to_path_buf(),
             cache_dir,
@@ -28,19 +28,6 @@ impl XdgPaths {
             data_dir: dirs.data_dir().to_path_buf(),
             backup_dir,
         })
-    }
-
-    pub fn ensure_all(&self) -> Result<()> {
-        for d in [
-            &self.config_dir,
-            &self.cache_dir,
-            &self.state_dir,
-            &self.data_dir,
-            &self.backup_dir,
-        ] {
-            fs::create_dir_all(d).with_context(|| format!("create {}", d.display()))?;
-        }
-        Ok(())
     }
 
     pub fn default_config_file(&self) -> PathBuf {

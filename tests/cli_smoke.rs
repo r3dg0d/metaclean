@@ -78,3 +78,100 @@ fn inspect_and_scrub_jpeg_dry_run() {
         .success()
         .stdout(predicate::str::contains("dry-run").or(predicate::str::contains("source")));
 }
+
+fn jpeg_with_comment(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let img = image::RgbImage::from_fn(16, 16, |x, y| image::Rgb([x as u8 * 16, y as u8 * 16, 40]));
+    let mut buf = Vec::new();
+    img.write_to(
+        &mut std::io::Cursor::new(&mut buf),
+        image::ImageFormat::Jpeg,
+    )
+    .unwrap();
+    let mut out = buf[..2].to_vec();
+    let c = b"secret comment";
+    out.extend_from_slice(&[0xFF, 0xFE, 0, (c.len() + 2) as u8]);
+    out.extend_from_slice(c);
+    out.extend_from_slice(&buf[2..]);
+    let p = dir.join(name);
+    std::fs::write(&p, out).unwrap();
+    p
+}
+
+fn cmd(home: &std::path::Path) -> Command {
+    let mut c = Command::cargo_bin("metaclean").unwrap();
+    c.env("XDG_DATA_HOME", home.join("data"))
+        .env("XDG_CONFIG_HOME", home.join("cfg"))
+        .env("PATH", "/nonexistent"); // no exiftool/mat2: built-in only
+    c
+}
+
+#[test]
+fn batch_reports_outcomes_and_exit_code_for_unsupported() {
+    let d = tempfile::tempdir().unwrap();
+    let work = d.path().join("w");
+    std::fs::create_dir(&work).unwrap();
+    jpeg_with_comment(&work, "a.jpg");
+    std::fs::write(work.join("b.txt"), "plain").unwrap();
+    let out = cmd(d.path())
+        .args(["--json", "scrub", "-r"])
+        .arg(&work)
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(4),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["summary"]["cleaned"], 1);
+    assert_eq!(v["summary"]["unsupported"], 1);
+    assert!(work.join("a.cleaned.jpg").exists());
+    assert!(
+        !work.join("b.cleaned.txt").exists(),
+        "unsupported files must not be copied"
+    );
+    // Re-run: outputs exist, so the cleaned file now fails instead of clobbering.
+    let again = cmd(d.path())
+        .args(["scrub", "-r"])
+        .arg(&work)
+        .output()
+        .unwrap();
+    assert_eq!(again.status.code(), Some(1));
+}
+
+#[test]
+fn verify_exit_codes_and_in_place_backup() {
+    let d = tempfile::tempdir().unwrap();
+    let p = jpeg_with_comment(d.path(), "p.jpg");
+    cmd(d.path()).arg("verify").arg(&p).assert().code(3);
+    cmd(d.path())
+        .args(["scrub", "--in-place"])
+        .arg(&p)
+        .assert()
+        .success();
+    cmd(d.path()).arg("verify").arg(&p).assert().success();
+    let backups: Vec<_> = std::fs::read_dir(d.path().join("data/metaclean/backups"))
+        .unwrap()
+        .collect();
+    assert_eq!(backups.len(), 1);
+}
+
+#[test]
+fn output_requires_single_file_and_rejects_bad_suffix_config() {
+    let d = tempfile::tempdir().unwrap();
+    let a = jpeg_with_comment(d.path(), "a.jpg");
+    let b = jpeg_with_comment(d.path(), "b.jpg");
+    cmd(d.path())
+        .args(["scrub", "-o", "x.jpg"])
+        .args([&a, &b])
+        .assert()
+        .failure();
+    std::fs::create_dir_all(d.path().join("cfg/metaclean")).unwrap();
+    std::fs::write(
+        d.path().join("cfg/metaclean/config.toml"),
+        "default_suffix = \"/../../x\"\n",
+    )
+    .unwrap();
+    cmd(d.path()).arg("scrub").arg(&a).assert().failure();
+}
