@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-03
+
+### Added
+- `inspect` takes many files and `--recursive`; reports media facts
+  (MIME, dimensions, pages, frames), SHA-256, categories with their policy
+  disposition, embedded thumbnails, and what the policy would remove/keep.
+- Embedded thumbnail/preview inspection for JPEG (JFIF, JFXX, EXIF IFD1,
+  Photoshop, MPF), PNG eXIf, WebP EXIF, MP3 APIC, PDF `/Thumb`, OOXML.
+- Named removal policies (`share-online` default, `keep-color`, `strict`)
+  and `[policy.NAME]` config sections; `--policy` on inspect/scrub/verify/diff;
+  `metaclean policies`.
+- `metaclean diff ORIGINAL CLEANED`: per-category before/after, removed/added
+  fields, and a format-specific content comparison.
+- Scrub results carry per-category before/after counts, source/output
+  hashes, thumbnails found, and a `verification` object (re-scan method,
+  integrity check, content check).
+- `metaclean backups list|restore|prune` with retention
+  (`backup_keep_count`, `backup_max_age_days`); in-place backups now have a
+  versioned record so they can be restored atomically without clobbering.
+- Lossless GIF cleaning (comments, XMP, IPTC/8BIM, unknown extensions,
+  trailing data).
+- `metaclean formats`, `--progress` JSON lines on stderr, complete JSON
+  error documents under `--json`, `docs/json.md`.
+- Read-only file-manager preview (`contrib/`: Nautilus, Dolphin, desktop entry).
+
+### Changed
+- **Breaking (JSON):** `inspect --json` is now a batch document
+  (`schema_version` 2, `files[]`); `verify --json` emits `privsec.report/v1`
+  with metadata values redacted unless `--show-values`.
+- `inspect` of an unsupported file exits 4 (was 1) and reports the file as
+  `unsupported` instead of aborting the batch.
+- `verify` accepts many files and `--recursive`; exit 4 for unsupported.
+- `--output-dir` with `--recursive` mirrors sub-directories (was: name
+  collisions failed) and refuses symlinked directories inside it.
+- PDF page thumbnails (`/Thumb`) are now removed.
+- A built-in clean whose content check finds a difference now fails and
+  writes nothing.
+- MSRV 1.89 (file locking from std).
+
 ### Fixed
 - Unsupported files were copied unchanged and reported as success; they are
   now reported as `unsupported` and nothing is written.
