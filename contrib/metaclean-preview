@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# metaclean-preview — file-manager integration for metaclean.
+#
+# Opens a terminal showing `metaclean inspect` for the selected files:
+# detected metadata by category, embedded thumbnails, and what the default
+# policy would remove or keep. It is read-only: it never runs `scrub`, never
+# writes, and never passes --in-place or --yes. Cleaning is always a separate,
+# deliberate command.
+#
+# Install: copy to ~/.local/bin/metaclean-preview (chmod +x), then see
+# contrib/README.md for Nautilus, Dolphin and desktop-entry hooks.
+set -euo pipefail
+
+if [ "$#" -eq 0 ]; then
+    echo "metaclean-preview: no files selected" >&2
+    exit 2
+fi
+
+METACLEAN="${METACLEAN:-metaclean}"
+
+# Paths are passed as arguments, never interpolated into a shell string.
+inner='"$0" inspect -- "$@"; status=$?; echo; echo "metaclean inspect exited with status $status (nothing was changed)."; echo "To clean a copy: metaclean scrub FILE   (preview: metaclean --dry-run scrub FILE)"; read -r -p "Press Enter to close " _ || true'
+
+if [ -t 0 ] && [ -t 1 ]; then
+    exec bash -c "$inner" "$METACLEAN" "$@"
+fi
+
+for term in kgx gnome-terminal konsole xfce4-terminal x-terminal-emulator xterm; do
+    if command -v "$term" >/dev/null 2>&1; then
+        case "$term" in
+            kgx|gnome-terminal) exec "$term" -- bash -c "$inner" "$METACLEAN" "$@" ;;
+            xfce4-terminal) exec "$term" -x bash -c "$inner" "$METACLEAN" "$@" ;;
+            *) exec "$term" -e bash -c "$inner" "$METACLEAN" "$@" ;;
+        esac
+    fi
+done
+
+echo "metaclean-preview: no terminal emulator found" >&2
+exit 2

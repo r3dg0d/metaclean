@@ -4,7 +4,7 @@
 //! Not removed: the Xing/LAME info frame (part of the audio stream; it may
 //! name the encoder version).
 
-use super::{MetaField, Policy};
+use super::{MetaField, Policy, Thumbnail};
 use anyhow::{bail, Result};
 use std::io::Cursor;
 
@@ -76,6 +76,12 @@ fn layout(d: &[u8]) -> Result<Layout> {
     }
     l.audio_end = end;
     Ok(l)
+}
+
+/// Byte range of the audio stream (everything that is not a tag).
+pub fn audio_range(d: &[u8]) -> Result<std::ops::Range<usize>> {
+    let l = layout(d)?;
+    Ok(l.audio_start..l.audio_end.max(l.audio_start))
 }
 
 pub fn scan(d: &[u8]) -> Result<Vec<MetaField>> {
@@ -150,6 +156,31 @@ pub fn scan(d: &[u8]) -> Result<Vec<MetaField>> {
     Ok(out)
 }
 
+/// Attached pictures (ID3v2 APIC frames: cover art and other images).
+pub fn thumbnails(d: &[u8]) -> Result<Vec<Thumbnail>> {
+    let l = layout(d)?;
+    let mut out = Vec::new();
+    for (s, e) in &l.v2 {
+        let Ok(tag) = id3::Tag::read_from2(Cursor::new(&d[*s..*e])) else {
+            continue;
+        };
+        for fr in tag.frames() {
+            if let id3::Content::Picture(p) = fr.content() {
+                let (f, w, h) = super::thumbs::image_dims(&p.data);
+                out.push(Thumbnail {
+                    location: format!("ID3v2 {} ({})", fr.id(), p.picture_type),
+                    format: f.or_else(|| (!p.mime_type.is_empty()).then(|| p.mime_type.clone())),
+                    bytes: p.data.len() as u64,
+                    width: w,
+                    height: h,
+                    removed_by_scrub: true,
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub fn strip(d: &[u8], _policy: &Policy) -> Result<(Vec<u8>, Vec<String>)> {
     let l = layout(d)?;
     if l.audio_end <= l.audio_start {
@@ -172,11 +203,11 @@ pub fn strip(d: &[u8], _policy: &Policy) -> Result<(Vec<u8>, Vec<String>)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use id3::TagLike;
 
-    fn sample() -> Vec<u8> {
+    pub(crate) fn sample() -> Vec<u8> {
         let mut tag = id3::Tag::new();
         tag.set_title("Secret Demo");
         tag.set_artist("Alice");
@@ -217,6 +248,30 @@ mod tests {
         assert_eq!(actions.len(), 3, "{actions:?}");
         assert!(scan(&out).unwrap().is_empty());
         assert_eq!(out.len(), 4000);
+    }
+
+    #[test]
+    fn reports_attached_pictures() {
+        let img = image::RgbImage::from_pixel(3, 5, image::Rgb([1, 2, 3]));
+        let mut png = Vec::new();
+        img.write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let mut tag = id3::Tag::new();
+        tag.add_frame(id3::frame::Picture {
+            mime_type: "image/png".into(),
+            picture_type: id3::frame::PictureType::CoverFront,
+            description: String::new(),
+            data: png.clone(),
+        });
+        let mut d = Vec::new();
+        tag.write_to(&mut d, id3::Version::Id3v24).unwrap();
+        d.extend_from_slice(&[0xAB; 600]);
+        let t = thumbnails(&d).unwrap();
+        assert_eq!(t.len(), 1);
+        assert_eq!((t[0].width, t[0].height), (Some(3), Some(5)));
+        assert_eq!(t[0].bytes, png.len() as u64);
+        let (out, _) = strip(&d, &Policy::default()).unwrap();
+        assert!(thumbnails(&out).unwrap().is_empty());
     }
 
     #[test]

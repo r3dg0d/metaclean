@@ -1,9 +1,12 @@
+pub mod content;
 pub mod detect;
+pub mod gif;
 pub mod jpeg;
 pub mod mp3;
 pub mod office;
 pub mod pdf;
 pub mod png;
+pub mod thumbs;
 pub mod webp;
 
 use anyhow::Result;
@@ -15,6 +18,7 @@ pub enum FileKind {
     Jpeg,
     Png,
     Webp,
+    Gif,
     Heic,
     Mp4,
     Mov,
@@ -33,6 +37,21 @@ pub struct MetaField {
     pub key: String,
     pub value: String,
     pub category: String,
+}
+
+/// An embedded thumbnail or preview image found in a file.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Thumbnail {
+    /// Where it lives inside the file (segment, chunk, frame, page, entry).
+    pub location: String,
+    /// Image format if recognisable (`jpeg`, `png`, `rgb`, …).
+    pub format: Option<String>,
+    /// Size of the embedded data in bytes.
+    pub bytes: u64,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    /// Whether `scrub` removes it (true for every built-in format).
+    pub removed_by_scrub: bool,
 }
 
 /// What a scrub is allowed to keep.
@@ -54,6 +73,15 @@ impl Default for Policy {
 }
 
 impl Policy {
+    /// Keep nothing removable.
+    #[cfg(test)]
+    pub const fn strict() -> Self {
+        Self {
+            keep_color_profile: false,
+            keep_orientation: false,
+        }
+    }
+
     /// Whether a residual field is allowed by this policy (or is document
     /// content metaclean never removes).
     pub fn permits(&self, f: &MetaField) -> bool {
@@ -116,6 +144,7 @@ pub fn builtin_supported(kind: FileKind) -> bool {
         FileKind::Jpeg
             | FileKind::Png
             | FileKind::Webp
+            | FileKind::Gif
             | FileKind::Mp3
             | FileKind::Pdf
             | FileKind::Docx
@@ -129,6 +158,7 @@ pub fn scan(kind: FileKind, data: &[u8]) -> Option<Result<Vec<MetaField>>> {
         FileKind::Jpeg => jpeg::scan(data),
         FileKind::Png => png::scan(data),
         FileKind::Webp => webp::scan(data),
+        FileKind::Gif => gif::scan(data),
         FileKind::Mp3 => mp3::scan(data),
         FileKind::Pdf => pdf::scan(data),
         FileKind::Docx | FileKind::Xlsx | FileKind::Pptx => office::scan(data),
@@ -143,6 +173,7 @@ pub fn strip(kind: FileKind, data: &[u8], policy: &Policy) -> Option<Result<Stri
         FileKind::Jpeg => jpeg::strip(data, policy),
         FileKind::Png => png::strip(data, policy),
         FileKind::Webp => webp::strip(data, policy),
+        FileKind::Gif => gif::strip(data, policy),
         FileKind::Mp3 => mp3::strip(data, policy),
         FileKind::Pdf => pdf::strip(data, policy),
         FileKind::Docx | FileKind::Xlsx | FileKind::Pptx => office::strip(data, policy),
@@ -154,10 +185,11 @@ pub fn strip(kind: FileKind, data: &[u8], policy: &Policy) -> Option<Result<Stri
 /// (and for images, decode) after cleaning.
 pub fn validate(kind: FileKind, data: &[u8]) -> Result<()> {
     match kind {
-        FileKind::Jpeg | FileKind::Png | FileKind::Webp => {
+        FileKind::Jpeg | FileKind::Png | FileKind::Webp | FileKind::Gif => {
             let fmt = match kind {
                 FileKind::Jpeg => image::ImageFormat::Jpeg,
                 FileKind::Png => image::ImageFormat::Png,
+                FileKind::Gif => image::ImageFormat::Gif,
                 _ => image::ImageFormat::WebP,
             };
             image::load_from_memory_with_format(data, fmt)
