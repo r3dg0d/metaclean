@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
+- On aarch64, `O_NOFOLLOW` was hard-coded with its x86-64 value (it means
+  `O_LARGEFILE` there), so an input file given as a symlink was read through
+  instead of refused, and backups were opened without the flag. Output paths
+  and in-place replacement have their own `lstat` checks. Now
+  `libc::O_NOFOLLOW`, with a test that the open itself refuses a symlink; CI
+  tests on ARM64.
 - Update serde_json to 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650,
   RUSTSEC-2026-0659) and serde to 1.0.230. Lockfile-only change.
 

@@ -239,7 +239,9 @@ pub(crate) fn read_source(path: &Path, max: u64) -> Result<Source> {
     })
 }
 
-pub(crate) const O_NOFOLLOW: i32 = 0o400000;
+// O_NOFOLLOW from libc: its value is architecture-specific (0o400000 on
+// x86-64, 0o100000 on aarch64), so it must not be hard-coded.
+pub(crate) const O_NOFOLLOW: i32 = libc::O_NOFOLLOW;
 
 fn default_dest(path: &Path, suffix: &str) -> PathBuf {
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
@@ -579,6 +581,22 @@ pub fn inspect(path: &Path, allow_external: bool, max_bytes: u64) -> Result<Insp
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn o_nofollow_refuses_a_symlink_on_this_architecture() {
+        use std::os::unix::fs::OpenOptionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let target = d.path().join("target");
+        std::fs::write(&target, b"x").unwrap();
+        let link = d.path().join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let err = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(O_NOFOLLOW)
+            .open(&link)
+            .expect_err("O_NOFOLLOW must refuse to open through a symlink");
+        assert_eq!(err.raw_os_error(), Some(libc::ELOOP));
+    }
+
     use super::*;
 
     fn opts<'a>(cancel: &'a AtomicBool, backup_dir: &'a Path) -> ScrubOpts<'a> {
